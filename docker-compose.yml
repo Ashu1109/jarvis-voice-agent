@@ -1,0 +1,71 @@
+# Jarvis Voice Agent - Docker Compose
+# Run with: docker compose up -d
+
+services:
+  # Redis for semantic caching
+  redis:
+    image: redis:7-alpine
+    container_name: jarvis-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # MCP Server (Tool execution)
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    container_name: jarvis-mcp-server
+    ports:
+      - "8000:8000"
+    environment:
+      - MCP_PORT=8000
+      - MCP_API_KEY=${MCP_API_KEY:-sk_live_default_key}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Voice Agent (LiveKit connection)
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: jarvis-agent
+    environment:
+      # LiveKit
+      - LIVEKIT_URL=${LIVEKIT_URL}
+      - LIVEKIT_API_KEY=${LIVEKIT_API_KEY}
+      - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET}
+      # STT/LLM/TTS
+      - DEEPGRAM_API_KEY=${DEEPGRAM_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - CARTESIA_API_KEY=${CARTESIA_API_KEY}
+      # Redis & MCP
+      - REDIS_URL=redis://redis:6379/0
+      - MCP_SERVER_URL=http://mcp-server:8000/sse
+      - MCP_API_KEY=${MCP_API_KEY:-sk_live_default_key}
+      # Agent settings
+      - AGENT_FILLER_ENABLED=true
+      - AGENT_CACHE_TTL_SECONDS=300
+      - AGENT_VAD_SILENCE_DURATION_MS=200
+    depends_on:
+      redis:
+        condition: service_healthy
+      mcp-server:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+
+networks:
+  default:
+    name: jarvis-network
